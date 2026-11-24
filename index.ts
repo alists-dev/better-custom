@@ -19,7 +19,156 @@ type ModelOptions = {
 	reasoning: ReasoningCeiling;
 	vision: boolean;
 	contextWindow?: number;
+	maxTokens?: number;
+	autoEnrich?: boolean;
 };
+
+// --- Auto-metadata resolver for models ---
+interface ModelSpecPreset {
+	contextWindow?: number;
+	maxTokens?: number;
+	reasoning?: boolean;
+	thinkingLevelMap?: Record<string, string | null>;
+}
+
+let cachedModelSpecs: Map<string, ModelSpecPreset> | null = null;
+
+function loadKnownModelSpecs(): Map<string, ModelSpecPreset> {
+	if (cachedModelSpecs) return cachedModelSpecs;
+	const specs = new Map<string, ModelSpecPreset>();
+
+	const homeDir = process.env.HOME || "/home/nas-kowalski";
+	const storePath = join(homeDir, ".pi/agent/models-store.json");
+	try {
+		if (existsSync(storePath)) {
+			const store = JSON.parse(readFileSync(storePath, "utf-8"));
+			for (const pdata of Object.values(store) as any[]) {
+				if (pdata && Array.isArray(pdata.models)) {
+					for (const m of pdata.models) {
+						if (!m || !m.id) continue;
+						const spec: ModelSpecPreset = {};
+						if (typeof m.contextWindow === "number") spec.contextWindow = m.contextWindow;
+						if (typeof m.maxTokens === "number") spec.maxTokens = m.maxTokens;
+						if (typeof m.reasoning === "boolean") spec.reasoning = m.reasoning;
+						if (m.thinkingLevelMap && typeof m.thinkingLevelMap === "object") {
+							spec.thinkingLevelMap = m.thinkingLevelMap;
+						}
+						specs.set(m.id.toLowerCase(), spec);
+						const baseId = m.id.split("/").pop()!.toLowerCase();
+						specs.set(baseId, spec);
+					}
+				}
+			}
+		}
+	} catch {}
+
+	try {
+		const piReleaseDir = join(homeDir, ".pi/agent/install/releases");
+		if (existsSync(piReleaseDir)) {
+			const { readdirSync } = require("node:fs");
+			const versions = readdirSync(piReleaseDir);
+			for (const ver of versions) {
+				const dataDir = join(piReleaseDir, ver, "node_modules/@earendil-works/pi-ai/dist/providers/data");
+				if (existsSync(dataDir)) {
+					for (const file of readdirSync(dataDir)) {
+						if (!file.endsWith(".json")) continue;
+						try {
+							const catalog = JSON.parse(readFileSync(join(dataDir, file), "utf-8"));
+							for (const catModels of Object.values(catalog) as any[]) {
+								if (catModels && typeof catModels === "object") {
+									for (const [k, m] of Object.entries(catModels) as [string, any][]) {
+										if (!m || typeof m !== "object") continue;
+										const id = m.id || (k.includes(":") ? k.split(":").pop() : k);
+										if (!id) continue;
+										const spec: ModelSpecPreset = {};
+										if (typeof m.contextWindow === "number") spec.contextWindow = m.contextWindow;
+										if (typeof m.maxTokens === "number") spec.maxTokens = m.maxTokens;
+										if (typeof m.reasoning === "boolean") spec.reasoning = m.reasoning;
+										if (m.thinkingLevelMap && typeof m.thinkingLevelMap === "object") {
+											spec.thinkingLevelMap = m.thinkingLevelMap;
+										}
+										const lowerId = id.toLowerCase().replace(/^~/, "");
+										if (!specs.has(lowerId)) specs.set(lowerId, spec);
+										const base = lowerId.split("/").pop()!;
+										if (!specs.has(base)) specs.set(base, spec);
+									}
+								}
+							}
+						} catch {}
+					}
+					break;
+				}
+			}
+		}
+	} catch {}
+
+	cachedModelSpecs = specs;
+	return specs;
+}
+
+function resolveModelSpec(modelId: string): ModelSpecPreset {
+	const specs = loadKnownModelSpecs();
+	const clean = modelId.toLowerCase().replace(/^(eiai|custom|openrouter|openai|anthropic)\//, "").trim();
+	const base = clean.split("/").pop()!;
+
+	if (specs.has(clean)) return { ...specs.get(clean)! };
+	if (specs.has(base)) return { ...specs.get(base)! };
+
+	const standardThinking = {
+		off: null,
+		minimal: null,
+		low: "low",
+		medium: "medium",
+		high: "high",
+		xhigh: "xhigh",
+		max: "max",
+	};
+
+	const gptThinking = {
+		off: "none",
+		minimal: null,
+		low: "low",
+		medium: "medium",
+		high: "high",
+		xhigh: "xhigh",
+		max: "max",
+	};
+
+	const qwenThinking = {
+		off: "none",
+		minimal: null,
+		low: "low",
+		medium: "medium",
+		high: "high",
+		xhigh: "xhigh",
+		max: null,
+	};
+
+	if (base.includes("claude-opus") || base.includes("claude-sonnet") || base.includes("claude-haiku") || base.includes("claude-fable")) {
+		return { contextWindow: 1000000, maxTokens: 128000, reasoning: true, thinkingLevelMap: standardThinking };
+	}
+	if (base.includes("gpt-5") || base.includes("gpt-6")) {
+		return { contextWindow: 1050000, maxTokens: 128000, reasoning: true, thinkingLevelMap: gptThinking };
+	}
+	if (base.includes("deepseek-v4") || base.includes("deepseek-r1")) {
+		return { contextWindow: 1048576, maxTokens: 393216, reasoning: true, thinkingLevelMap: standardThinking };
+	}
+	if (base.includes("qwen")) {
+		return { contextWindow: 1000000, maxTokens: 131072, reasoning: true, thinkingLevelMap: qwenThinking };
+	}
+	if (base.includes("glm-5")) {
+		return { contextWindow: 1048576, maxTokens: 131072, reasoning: true, thinkingLevelMap: standardThinking };
+	}
+	if (base.includes("solar") || base.includes("exaone")) {
+		return { contextWindow: 524288, maxTokens: 65536, reasoning: true, thinkingLevelMap: standardThinking };
+	}
+	if (base.includes("sensenova") || base.includes("mercury") || base.includes("longcat") || base.includes("ernie")) {
+		return { contextWindow: 1000000, maxTokens: 65536, reasoning: true, thinkingLevelMap: standardThinking };
+	}
+
+	return { contextWindow: 128000, maxTokens: 16384, reasoning: true, thinkingLevelMap: standardThinking };
+}
+
 
 type ModelsConfig = {
 	providers?: Record<string, any>;
@@ -693,11 +842,38 @@ function buildModelEntry(id: string, opts: ModelOptions, providerStringOverride?
 		input: opts.vision ? ["text", "image"] : ["text"],
 	};
 
+	const resolved = resolveModelSpec(id);
+
 	if (typeof opts.contextWindow === "number" && opts.contextWindow > 0) {
 		entry.contextWindow = opts.contextWindow;
+	} else if (opts.contextWindow === undefined && resolved.contextWindow) {
+		entry.contextWindow = resolved.contextWindow;
 	}
 
-	applyReasoning(entry, opts.reasoning, providerStringOverride);
+	if (typeof opts.maxTokens === "number" && opts.maxTokens > 0) {
+		entry.maxTokens = opts.maxTokens;
+	} else if (opts.maxTokens === undefined && resolved.maxTokens) {
+		entry.maxTokens = resolved.maxTokens;
+	}
+
+	if (opts.reasoning === "off") {
+		delete entry.reasoning;
+		delete entry.thinkingLevelMap;
+	} else if (resolved.reasoning === false) {
+		delete entry.reasoning;
+		delete entry.thinkingLevelMap;
+	} else {
+		entry.reasoning = true;
+		if (resolved.thinkingLevelMap && Object.keys(resolved.thinkingLevelMap).length > 0) {
+			entry.thinkingLevelMap = { ...resolved.thinkingLevelMap };
+			if (providerStringOverride?.trim()) {
+				entry.thinkingLevelMap.xhigh = providerStringOverride.trim();
+			}
+		} else {
+			applyReasoning(entry, opts.reasoning, providerStringOverride);
+		}
+	}
+
 	return entry;
 }
 
