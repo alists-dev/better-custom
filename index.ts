@@ -106,6 +106,46 @@ function loadKnownModelSpecs(): Map<string, ModelSpecPreset> {
 	return specs;
 }
 
+let fetchedOnlineModels: Map<string, ModelSpecPreset> | null = null;
+let attemptedOnlineFetch = false;
+
+function fetchOnlineModelSpecs(): Map<string, ModelSpecPreset> {
+	if (fetchedOnlineModels) return fetchedOnlineModels;
+	if (attemptedOnlineFetch) return new Map();
+	attemptedOnlineFetch = true;
+	const map = new Map<string, ModelSpecPreset>();
+
+	try {
+		// Quick curl with 3s timeout to fetch public models directory from OpenRouter
+		const stdout = execSync("curl -s --max-time 3 https://openrouter.ai/api/v1/models", {
+			encoding: "utf-8",
+			stdio: ["pipe", "pipe", "ignore"],
+		});
+		if (stdout && stdout.trim().startsWith("{")) {
+			const parsed = JSON.parse(stdout);
+			if (Array.isArray(parsed?.data)) {
+				for (const item of parsed.data) {
+					if (!item || !item.id) continue;
+					const spec: ModelSpecPreset = {};
+					if (typeof item.context_length === "number") spec.contextWindow = item.context_length;
+					const maxComp = item.top_provider?.max_completion_tokens;
+					if (typeof maxComp === "number") spec.maxTokens = maxComp;
+					
+					const lowId = item.id.toLowerCase();
+					map.set(lowId, spec);
+					const baseId = lowId.split("/").pop()!;
+					map.set(baseId, spec);
+				}
+			}
+		}
+	} catch {
+		// Silent fallback if offline or timeout
+	}
+
+	fetchedOnlineModels = map;
+	return map;
+}
+
 function resolveModelSpec(modelId: string): ModelSpecPreset {
 	const specs = loadKnownModelSpecs();
 	const clean = modelId.toLowerCase().replace(/^(eiai|custom|openrouter|openai|anthropic)\//, "").trim();
@@ -113,6 +153,47 @@ function resolveModelSpec(modelId: string): ModelSpecPreset {
 
 	if (specs.has(clean)) return { ...specs.get(clean)! };
 	if (specs.has(base)) return { ...specs.get(base)! };
+
+	// Online fallback fetch from OpenRouter models directory
+	try {
+		const onlineSpecs = fetchOnlineModelSpecs();
+		if (onlineSpecs.has(clean)) {
+			const found = onlineSpecs.get(clean)!;
+			const standardThinking = {
+				off: null,
+				minimal: null,
+				low: "low",
+				medium: "medium",
+				high: "high",
+				xhigh: "xhigh",
+				max: "max",
+			};
+			return {
+				contextWindow: found.contextWindow,
+				maxTokens: found.maxTokens,
+				reasoning: true,
+				thinkingLevelMap: standardThinking,
+			};
+		}
+		if (onlineSpecs.has(base)) {
+			const found = onlineSpecs.get(base)!;
+			const standardThinking = {
+				off: null,
+				minimal: null,
+				low: "low",
+				medium: "medium",
+				high: "high",
+				xhigh: "xhigh",
+				max: "max",
+			};
+			return {
+				contextWindow: found.contextWindow,
+				maxTokens: found.maxTokens,
+				reasoning: true,
+				thinkingLevelMap: standardThinking,
+			};
+		}
+	} catch {}
 
 	const standardThinking = {
 		off: null,
