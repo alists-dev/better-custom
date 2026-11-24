@@ -2,7 +2,7 @@ import * as CodingAgent from "@mariozechner/pi-coding-agent";
 import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
 import { Key, matchesKey, truncateToWidth } from "@mariozechner/pi-tui";
 import { execSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 
@@ -109,14 +109,44 @@ function loadKnownModelSpecs(): Map<string, ModelSpecPreset> {
 let fetchedOnlineModels: Map<string, ModelSpecPreset> | null = null;
 let attemptedOnlineFetch = false;
 
+// Avoid N+1 queries: Single batch fetch cached both in-memory and persistently on disk (24h TTL).
 function fetchOnlineModelSpecs(): Map<string, ModelSpecPreset> {
 	if (fetchedOnlineModels) return fetchedOnlineModels;
 	if (attemptedOnlineFetch) return new Map();
 	attemptedOnlineFetch = true;
 	const map = new Map<string, ModelSpecPreset>();
 
+	const homeDir = process.env.HOME || "/home/nas-kowalski";
+	const cacheDir = join(homeDir, ".pi/agent/cache");
+	const cacheFile = join(cacheDir, "openrouter-models-cache.json");
+	const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+
+	// 1. Try reading valid persistent disk cache first (0 network calls)
 	try {
-		// Quick curl with 3s timeout to fetch public models directory from OpenRouter
+		if (existsSync(cacheFile)) {
+			const stat = statSync(cacheFile);
+			if (Date.now() - stat.mtimeMs < ONE_DAY_MS) {
+				const cachedData = JSON.parse(readFileSync(cacheFile, "utf-8"));
+				if (Array.isArray(cachedData)) {
+					for (const item of cachedData) {
+						if (!item || !item.id) continue;
+						const spec: ModelSpecPreset = {};
+						if (typeof item.contextWindow === "number") spec.contextWindow = item.contextWindow;
+						if (typeof item.maxTokens === "number") spec.maxTokens = item.maxTokens;
+						const lowId = item.id.toLowerCase();
+						map.set(lowId, spec);
+						const baseId = lowId.split("/").pop()!;
+						map.set(baseId, spec);
+					}
+					fetchedOnlineModels = map;
+					return map;
+				}
+			}
+		}
+	} catch {}
+
+	// 2. Single batch network call to fetch all models at once if cache is missing/expired
+	try {
 		const stdout = execSync("curl -s --max-time 3 https://openrouter.ai/api/v1/models", {
 			encoding: "utf-8",
 			stdio: ["pipe", "pipe", "ignore"],
@@ -124,18 +154,26 @@ function fetchOnlineModelSpecs(): Map<string, ModelSpecPreset> {
 		if (stdout && stdout.trim().startsWith("{")) {
 			const parsed = JSON.parse(stdout);
 			if (Array.isArray(parsed?.data)) {
+				const toCache: Array<{ id: string; contextWindow?: number; maxTokens?: number }> = [];
 				for (const item of parsed.data) {
 					if (!item || !item.id) continue;
 					const spec: ModelSpecPreset = {};
 					if (typeof item.context_length === "number") spec.contextWindow = item.context_length;
 					const maxComp = item.top_provider?.max_completion_tokens;
 					if (typeof maxComp === "number") spec.maxTokens = maxComp;
-					
+
+					toCache.push({ id: item.id, ...spec });
 					const lowId = item.id.toLowerCase();
 					map.set(lowId, spec);
 					const baseId = lowId.split("/").pop()!;
 					map.set(baseId, spec);
 				}
+
+				// Persist batch cache to disk
+				try {
+					mkdirSync(cacheDir, { recursive: true });
+					writeFileSync(cacheFile, JSON.stringify(toCache), "utf-8");
+				} catch {}
 			}
 		}
 	} catch {
