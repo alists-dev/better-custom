@@ -1,7 +1,7 @@
 {
   "name": "better-custom-auto",
   "version": "0.4.3",
-  "description": "Pi and Oh My Pi extension for managing custom providers through an interactive wizard.",
+  "description": "Pi and Oh My Pi extension for managing custom providers through an interactive wizard, with automatic model metadata resolution (context window, max tokens, and thinking levels).",
   "type": "module",
   "keywords": [
     "pi-package",
@@ -11,6 +11,7 @@
     "oh-my-pi",
     "omp",
     "omp-extension",
+    "better-custom-auto",
     "better-custom",
     "custom-provider",
     "llm-provider",
@@ -40,11 +41,11 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ratatulieoi/better-custom.git"
+    "url": "git+https://github.com/alists-dev/better-custom.git"
   },
-  "homepage": "https://github.com/ratatulieoi/better-custom#readme",
+  "homepage": "https://github.com/alists-dev/better-custom#readme",
   "bugs": {
-    "url": "https://github.com/ratatulieoi/better-custom/issues"
+    "url": "https://github.com/alists-dev/better-custom/issues"
   },
   "pi": {
     "extensions": [

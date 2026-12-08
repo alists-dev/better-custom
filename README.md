@@ -1,6 +1,21 @@
-# better-custom
+# better-custom-auto
 
-A better way to add custom providers for Pi and Oh My Pi (OMP).
+An enhanced fork of [`ratatulieoi/better-custom`](https://github.com/ratatulieoi/better-custom) for managing custom providers in Pi and Oh My Pi (OMP) with **automatic model metadata resolution** (`contextWindow`, `maxTokens`, `reasoning`, and `thinkingLevelMap`).
+
+## What's Added in `better-custom-auto`
+
+When adding a new provider or appending models, `better-custom-auto` automatically resolves accurate model specs instead of leaving `contextWindow` / `maxTokens` unset or using a generic thinking map:
+
+1. **Local Pi Catalog Lookup (Instant / Offline)**
+   - Reads `~/.pi/agent/models-store.json` and bundled `@earendil-works/pi-ai` provider catalogs (`openrouter.json`, `vercel-ai-gateway.json`, `opencode.json`, etc.).
+   - Normalizes router prefixes (`eiai/`, `custom/`, `openrouter/`, `openai/`, `anthropic/`, etc.) for accurate matching.
+2. **Online Fallback Fetch (Anti-N+1, 24h Disk Cache)**
+   - If a model is not found locally, performs a **single batch fetch** from the public OpenRouter models directory (`https://openrouter.ai/api/v1/models`, 3s timeout).
+   - Cached both in-memory and on disk at `~/.pi/agent/cache/openrouter-models-cache.json` (24-hour TTL) to avoid N+1 requests.
+3. **Smart Model-Family Fallback**
+   - Falls back to sensible family defaults (Claude, GPT-5/6, DeepSeek V4/R1, Qwen, GLM-5, Solar, EXAONE, SenseNova, Mercury, LongCat, ERNIE) if offline or for brand-new models.
+4. **Full Thinking Level Mapping**
+   - Populates complete `thinkingLevelMap` (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) based on model capability, and disables `reasoning` for non-reasoning models.
 
 ## Compatibility
 
@@ -12,6 +27,7 @@ Neither host needs the other host's packages installed.
 ## Features
 
 - Add, edit, or delete custom providers from an interactive wizard
+- Automatic `contextWindow`, `maxTokens`, `reasoning`, and `thinkingLevelMap` population on model creation
 - Supports:
   - OpenAI-compatible endpoints
   - Anthropic-compatible endpoints
@@ -28,22 +44,17 @@ Neither host needs the other host's packages installed.
 - Unique provider names — the wizard refuses to overwrite an existing provider
 - Image input enabled by default (`input: ["text", "image"]`) so vision-capable
   models receive images instead of having them silently dropped
-- Reasoning enabled by default at the `xhigh` ceiling for newly added models
 - Safe delete flow for whole providers or individual models
 
 ## Install
 
-From npm:
-
-```bash
-pi install npm:better-custom
-```
-
 From GitHub:
 
 ```bash
-pi install https://github.com/ratatulieoi/better-custom
+pi install https://github.com/alists-dev/better-custom
 ```
+
+Or clone locally and add the path to `~/.pi/agent/settings.json`.
 
 ## Usage
 
@@ -69,8 +80,9 @@ Guides you through:
 - API key method (API key or none)
 - model discovery (auto-probe `/models`) or manual model entry
 
-Newly added models default to `input: ["text", "image"]` and `reasoning: true`
-at the `xhigh` ceiling. Tune any of this later via Edit provider.
+Newly added models are automatically enriched with `contextWindow`, `maxTokens`,
+`reasoning`, and `thinkingLevelMap` (plus `input: ["text", "image"]`). Tune any
+of this later via Edit provider.
 
 ### Edit a provider
 
@@ -95,13 +107,10 @@ overrides) are preserved.
 
 Lists configured providers and removes the selected one after confirmation.
 
-## How reasoning maps to pi
+## Branch Strategy
 
-pi exposes six thinking levels: `off, minimal, low, medium, high, xhigh`. When a
-model has `reasoning: true`, pi treats `minimal` through `high` as available.
-`xhigh` is opt-in and only unlocked when explicitly mapped, and any level set to
-`null` is removed. The wizard writes a `thinkingLevelMap` to unlock `xhigh` or to
-cap reasoning below `high`.
+- `main` — `better-custom-auto` fork, auto-metadata features, and rebranding (default branch)
+- `master` — clean mirror synced directly from `ratatulieoi/better-custom:main`
 
 ## Configuration
 
@@ -114,9 +123,10 @@ Saving YAML rewrites its formatting and does not preserve comments.
 
 ## Files
 
-- `index.ts` — extension entry point
+- `index.ts` — extension entry point & auto-metadata resolver
 - `package.json` — pi package manifest
 
-## License
+## Credits & License
 
-MIT
+Forked from [`ratatulieoi/better-custom`](https://github.com/ratatulieoi/better-custom).
+Licensed under MIT.
